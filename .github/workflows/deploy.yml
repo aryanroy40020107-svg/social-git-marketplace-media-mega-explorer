@@ -1,0 +1,101 @@
+name: Build and Deploy Social Git Marketplace Media Mega Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout 19 Git, Social, Marketplace & Media Milestones
+        run: |
+          mkdir -p /tmp/repos
+          GH="github.com"
+          GIT_REPO="https://${GH}/git/git.git"
+          BC_REPO="https://${GH}/permissionlesstech/bitchat.git"
+          AT_REPO="https://${GH}/bluesky-social/atproto.git"
+          MS_REPO="https://${GH}/mastodon/mastodon.git"
+          TW_REPO="https://${GH}/twitter/the-algorithm.git"
+          MD_REPO="https://${GH}/medusajs/medusa.git"
+          SL_REPO="https://${GH}/saleor/saleor.git"
+          FF_REPO="https://${GH}/FFmpeg/FFmpeg.git"
+          JV_REPO="https://${GH}/jitsi/jitsi-videobridge.git"
+          YT_REPO="https://${GH}/yt-dlp/yt-dlp.git"
+
+          pick_tag() {
+            git ls-remote --tags --refs "$1" "refs/tags/$2" "refs/tags/v$2" | awk -F/ '{print $3}' | grep -vE 'rc|a|b|dev' | sort -V | head -n 1
+          }
+
+          clone_sparse() {
+            local REPO="$1" TAG="$2" DEST="$3"; shift 3
+            if [ -z "$TAG" ]; then
+              echo "Skipping empty tag for $DEST"
+              return 0
+            fi
+            git clone --depth 1 --filter=blob:none --sparse --branch "$TAG" "$REPO" "/tmp/repos/$DEST"
+            git -C "/tmp/repos/$DEST" sparse-checkout set --no-cone "$@"
+          }
+
+          # 1. Git Version Control Core (5 milestones)
+          for pair in "git-v1.0.0:1.0.0*" "git-v1.7.0:1.7.0*" "git-v2.0.0:2.0.0*" "git-v2.33.0:2.33.0*"; do
+            DIR="${pair%%:*}"; PAT="${pair##*:}"; TAG=$(pick_tag "$GIT_REPO" "$PAT")
+            clone_sparse "$GIT_REPO" "$TAG" "$DIR" object.c sha1_file.c read-cache.c commit.c pack-write.c merge-recursive.c pack-bitmap.c transport.c merge-ort.c commit-graph.c
+          done
+          git clone --depth 1 --filter=blob:none --sparse "$GIT_REPO" "/tmp/repos/git-latest"
+          git -C "/tmp/repos/git-latest" sparse-checkout set --no-cone object.c commit.c merge-ort.c commit-graph.c packfile.c transport.c
+
+          # 2. Social & Decentralized Mesh (bitchat, ATProto, Mastodon, X Algorithm)
+          git clone --depth 1 --filter=blob:none --sparse "$BC_REPO" "/tmp/repos/bitchat-latest"
+          git -C "/tmp/repos/bitchat-latest" sparse-checkout set --no-cone bitchat
+          git clone --depth 1 --filter=blob:none --sparse "$AT_REPO" "/tmp/repos/atproto-latest"
+          git -C "/tmp/repos/atproto-latest" sparse-checkout set --no-cone packages/repo/src packages/pds/src
+          git clone --depth 1 --filter=blob:none --sparse "$MS_REPO" "/tmp/repos/mastodon-latest"
+          git -C "/tmp/repos/mastodon-latest" sparse-checkout set --no-cone app/services/activitypub app/workers
+          git clone --depth 1 --filter=blob:none --sparse "$TW_REPO" "/tmp/repos/twitter-algo-2023"
+          git -C "/tmp/repos/twitter-algo-2023" sparse-checkout set --no-cone home-mixer/server/src src/scala/com/twitter/simclusters_v2
+
+          # 3. Open-Source Marketplaces (Medusa + Saleor)
+          T_MD1=$(pick_tag "$MD_REPO" "1.20*")
+          clone_sparse "$MD_REPO" "$T_MD1" "medusa-v1" packages/medusa/src/services
+          git clone --depth 1 --filter=blob:none --sparse "$MD_REPO" "/tmp/repos/medusa-latest"
+          git -C "/tmp/repos/medusa-latest" sparse-checkout set --no-cone packages/core/core-flows/src/order packages/modules/inventory/src
+          git clone --depth 1 --filter=blob:none --sparse "$SL_REPO" "/tmp/repos/saleor-latest"
+          git -C "/tmp/repos/saleor-latest" sparse-checkout set --no-cone saleor/checkout saleor/order saleor/warehouse
+
+          # 4. FFmpeg Media Engine (4 milestones)
+          for pair in "ffmpeg-n2.8:n2.8" "ffmpeg-n4.0:n4.0" "ffmpeg-n6.0:n6.0"; do
+            DIR="${pair%%:*}"; TAG="${pair##*:}"
+            clone_sparse "$FF_REPO" "$TAG" "$DIR" libavutil/hwcontext.c libavcodec/avcodec.h libavcodec/decode.c libavcodec/av1dec.c libavformat/utils.c libavformat/mux.c libavfilter/avfiltergraph.c libswscale/swscale.c
+          done
+          git clone --depth 1 --filter=blob:none --sparse "$FF_REPO" "/tmp/repos/ffmpeg-latest"
+          git -C "/tmp/repos/ffmpeg-latest" sparse-checkout set --no-cone fftools/ffmpeg_sched.c libavutil/hwcontext.c libavcodec/decode.c libavfilter/avfiltergraph.c
+
+          # 5. Jitsi Colibri2 WebRTC SFU & yt-dlp
+          git clone --depth 1 --filter=blob:none --sparse "$JV_REPO" "/tmp/repos/colibri-jvb-latest"
+          git -C "/tmp/repos/colibri-jvb-latest" sparse-checkout set --no-cone jvb/src/main/kotlin/org/jitsi/videobridge
+          T_YT21=$(pick_tag "$YT_REPO" "2021.12*")
+          clone_sparse "$YT_REPO" "$T_YT21" "ytdlp-2021" yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/downloader
+          git clone --depth 1 --filter=blob:none --sparse "$YT_REPO" "/tmp/repos/ytdlp-latest"
+          git -C "/tmp/repos/ytdlp-latest" sparse-checkout set --no-cone yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/jsinterp.py yt_dlp/downloader
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
