@@ -89,18 +89,31 @@ def scan_dir(base_dir: pathlib.Path):
     return files
 
 
+UNIVERSAL_DEF_RE = re.compile(
+    r"^\s*(?:"
+    r"#\s*define\s+([a-zA-Z_]\w{2,})"
+    r"|(?:public|private|protected|internal|open|export|default|abstract|final|override|static|suspend|async|virtual|inline|extern|\s)*"
+    r"(?:def|class|struct|enum|union|trait|interface|object|protocol|extension|fun|func|function|type)\s+([a-zA-Z_]\w{2,})"
+    r"|(?:[a-zA-Z_][\w:<>\s\*&]*?\s+\*?\s*)([a-zA-Z_]\w{2,})\s*\([^;{}]*\)\s*(?:const\s*)?(?:override\s*)?\{?\s*$"
+    r")"
+)
+
+ANY_IMPORT_RE = re.compile(
+    r"""^\s*(?:#\s*include\s*[<"]([^>"]+)[>"]|(?:from|import)\s+([a-zA-Z0-9_./@-]+))"""
+)
+
+
 def index_version(files: dict):
     defs = defaultdict(list)
     tooltips = {}
     for path, text in files.items():
         for idx, line in enumerate(text.splitlines(), 1):
-            for rx in (MACRO_DEF_RE, C_FUNC_RE, PY_DEF_RE, JVM_SWIFT_TS_RE):
-                m = rx.match(line)
-                if m and m.group(1) not in IGNORE_WORDS:
-                    sym = m.group(1)
+            m = UNIVERSAL_DEF_RE.match(line)
+            if m:
+                sym = next((g for g in m.groups() if g), None)
+                if sym and sym not in IGNORE_WORDS and len(sym) >= 3:
                     defs[sym].append([path, idx])
                     tooltips.setdefault(sym, line.strip()[:120])
-                    break
 
     known = set(defs.keys())
     def_locs = {tuple(loc) for locs in defs.values() for loc in locs}
@@ -109,13 +122,14 @@ def index_version(files: dict):
     for path, text in files.items():
         for idx, line in enumerate(text.splitlines(), 1):
             code_part = line.split("//")[0].split("#")[0]
-            for m in re.finditer(r"\b([a-zA-Z_]\w*)\b", code_part):
+            for m in re.finditer(r"\b([a-zA-Z_]\w{2,})\b", code_part):
                 w = m.group(1)
-                if w in known and len(refs[w]) < 250 and (path, idx) not in def_locs:
+                if w in known and len(refs[w]) < 400 and (path, idx) not in def_locs:
                     refs[w].append([path, idx])
 
-    xref = {sym: {"defs": defs[sym][:35], "refs": refs[sym]} for sym in known}
+    xref = {sym: {"defs": defs[sym][:50], "refs": refs[sym]} for sym in known}
     return xref, tooltips
+
 
 
 def resolve_include(inc_path: str, cur_path: str, all_paths: set):
@@ -383,21 +397,40 @@ def main():
             code_rows = []
 
             for idx, raw_line in enumerate(text.splitlines(), 1):
-                for rx in (C_FUNC_RE, PY_DEF_RE, JVM_SWIFT_TS_RE):
-                    m = rx.match(raw_line)
-                    if m and m.group(1) not in IGNORE_WORDS and len(pills) < 12:
-                        pills.append(f'<a class="pill" href="#L{idx}">{html.escape(m.group(1))}</a>')
-                        break
+                m_def = UNIVERSAL_DEF_RE.match(raw_line)
+                if m_def and len(pills) < 14:
+                    sym_p = next((g for g in m_def.groups() if g), None)
+                    if sym_p and sym_p not in IGNORE_WORDS:
+                        pills.append(f'<a class="pill" href="#L{idx}">{html.escape(sym_p)}</a>')
 
                 esc = html.escape(raw_line)
-                inc_m = INCLUDE_RE.match(esc)
-                if inc_m:
-                    target = resolve_include(inc_m.group(3), path, all_paths)
+                imp_m = ANY_IMPORT_RE.match(raw_line)
+                linked_import = False
+                if imp_m:
+                    raw_mod = imp_m.group(1) or imp_m.group(2)
+                    mod_as_path = raw_mod.replace(".", "/")
+                    target = None
+                    for cand in all_paths:
+                        if cand.endswith(f"/{raw_mod}") or cand == raw_mod or cand.endswith(f"/{mod_as_path}.py") or cand.endswith(f"/{mod_as_path}.ts") or cand.endswith(f"/{mod_as_path}.scala") or cand.endswith(f"/{mod_as_path}.kt"):
+                            target = cand
+                            break
                     if target:
                         rel_href = os.path.relpath(f"{tag}/{target}.html", f"{tag}/{pathlib.PurePosixPath(path).parent}").replace("\\", "/")
-                        rendered_line = f'{inc_m.group(1)}{inc_m.group(2)}<a class="inc" href="{rel_href}">{inc_m.group(3)}</a>{inc_m.group(4)}'
-                    else:
-                        rendered_line = esc
+                        esc_mod = html.escape(raw_mod)
+                        rendered_line = esc.replace(esc_mod, f'<a class="inc" href="{rel_href}">{esc_mod}</a>', 1)
+                        linked_import = True
+
+                if not linked_import:
+                    def repl(m):
+                        w = m.group(1)
+                        if w in CORE_PRIMITIVES:
+                            return f'<span class="ipc" onclick="showXref(\'{w}\')">{w}</span>'
+                        if w in known:
+                            tip = html.escape(tooltips.get(w, ""), quote=True)
+                            return f'<span class="sym" title="{tip}" onclick="showXref(\'{w}\')">{w}</span>'
+                        return w
+                    rendered_line = re.sub(r"\b([a-zA-Z_]\w{2,})\b", repl, esc)
+
                 else:
                     def repl(m):
                         w = m.group(1)
