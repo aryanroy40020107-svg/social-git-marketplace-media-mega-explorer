@@ -33,7 +33,7 @@ jobs:
           YT_REPO="https://${GH}/yt-dlp/yt-dlp.git"
 
           pick_tag() {
-            git ls-remote --tags --refs "$1" "refs/tags/$2" "refs/tags/v$2" | awk -F/ '{print $3}' | grep -vE 'rc|a|b|dev' | sort -V | head -n 1
+            git ls-remote --tags --refs "$1" | awk -F/ '{print $3}' | grep -E "$2" | grep -vE 'rc|alpha|beta|dev|\^' | sort -V | head -n 1
           }
 
           clone_sparse() {
@@ -46,47 +46,47 @@ jobs:
             git -C "/tmp/repos/$DEST" sparse-checkout set --no-cone "$@"
           }
 
-          # 1. Git Version Control Core (5 milestones)
-          for pair in "git-v1.0.0:1.0.0*" "git-v1.7.0:1.7.0*" "git-v2.0.0:2.0.0*" "git-v2.33.0:2.33.0*"; do
+          # 1. Git Version Control Core (5 milestones — full root C & refs/packfile/builtin engines)
+          for pair in "git-v1.0.0:^v1\.0\." "git-v1.7.0:^v1\.7\.0$" "git-v2.0.0:^v2\.0\.0$" "git-v2.33.0:^v2\.33\.0$"; do
             DIR="${pair%%:*}"; PAT="${pair##*:}"; TAG=$(pick_tag "$GIT_REPO" "$PAT")
-            clone_sparse "$GIT_REPO" "$TAG" "$DIR" object.c sha1_file.c read-cache.c commit.c pack-write.c merge-recursive.c pack-bitmap.c transport.c merge-ort.c commit-graph.c
+            clone_sparse "$GIT_REPO" "$TAG" "$DIR" '/*.c' '/*.h' refs builtin
           done
           git clone --depth 1 --filter=blob:none --sparse "$GIT_REPO" "/tmp/repos/git-latest"
-          git -C "/tmp/repos/git-latest" sparse-checkout set --no-cone object.c commit.c merge-ort.c commit-graph.c packfile.c transport.c
+          git -C "/tmp/repos/git-latest" sparse-checkout set --no-cone '/*.c' '/*.h' refs reftable builtin
 
           # 2. Social & Decentralized Mesh (bitchat, ATProto, Mastodon, X Algorithm)
           git clone --depth 1 --filter=blob:none --sparse "$BC_REPO" "/tmp/repos/bitchat-latest"
           git -C "/tmp/repos/bitchat-latest" sparse-checkout set --no-cone bitchat
           git clone --depth 1 --filter=blob:none --sparse "$AT_REPO" "/tmp/repos/atproto-latest"
-          git -C "/tmp/repos/atproto-latest" sparse-checkout set --no-cone packages/repo/src packages/pds/src
+          git -C "/tmp/repos/atproto-latest" sparse-checkout set --no-cone packages/repo/src packages/pds/src packages/api/src
           git clone --depth 1 --filter=blob:none --sparse "$MS_REPO" "/tmp/repos/mastodon-latest"
-          git -C "/tmp/repos/mastodon-latest" sparse-checkout set --no-cone app/services/activitypub app/workers
+          git -C "/tmp/repos/mastodon-latest" sparse-checkout set --no-cone app/services app/workers app/models
           git clone --depth 1 --filter=blob:none --sparse "$TW_REPO" "/tmp/repos/twitter-algo-2023"
-          git -C "/tmp/repos/twitter-algo-2023" sparse-checkout set --no-cone home-mixer/server/src src/scala/com/twitter/simclusters_v2
+          git -C "/tmp/repos/twitter-algo-2023" sparse-checkout set --no-cone home-mixer/server/src src/scala/com/twitter/simclusters_v2 cr-mixer/server/src
 
           # 3. Open-Source Marketplaces (Medusa + Saleor)
-          T_MD1=$(pick_tag "$MD_REPO" "1.20*")
-          clone_sparse "$MD_REPO" "$T_MD1" "medusa-v1" packages/medusa/src/services
+          T_MD1=$(pick_tag "$MD_REPO" '1\.20\.')
+          clone_sparse "$MD_REPO" "$T_MD1" "medusa-v1" packages/medusa/src/services packages/medusa/src/api
           git clone --depth 1 --filter=blob:none --sparse "$MD_REPO" "/tmp/repos/medusa-latest"
-          git -C "/tmp/repos/medusa-latest" sparse-checkout set --no-cone packages/core/core-flows/src/order packages/modules/inventory/src
+          git -C "/tmp/repos/medusa-latest" sparse-checkout set --no-cone packages/core/core-flows/src packages/modules/inventory/src packages/modules/order/src
           git clone --depth 1 --filter=blob:none --sparse "$SL_REPO" "/tmp/repos/saleor-latest"
-          git -C "/tmp/repos/saleor-latest" sparse-checkout set --no-cone saleor/checkout saleor/order saleor/warehouse
+          git -C "/tmp/repos/saleor-latest" sparse-checkout set --no-cone saleor/checkout saleor/order saleor/warehouse saleor/payment
 
-          # 4. FFmpeg Media Engine (4 milestones)
-          for pair in "ffmpeg-n2.8:n2.8" "ffmpeg-n4.0:n4.0" "ffmpeg-n6.0:n6.0"; do
-            DIR="${pair%%:*}"; TAG="${pair##*:}"
-            clone_sparse "$FF_REPO" "$TAG" "$DIR" libavutil/hwcontext.c libavcodec/avcodec.h libavcodec/decode.c libavcodec/av1dec.c libavformat/utils.c libavformat/mux.c libavfilter/avfiltergraph.c libswscale/swscale.c
+          # 4. FFmpeg Media Engine (4 milestones — full libavutil/libavcodec/libavformat/libavfilter)
+          for pair in "ffmpeg-n2.8:^n2\.8$" "ffmpeg-n4.0:^n4\.0$" "ffmpeg-n6.0:^n6\.0$"; do
+            DIR="${pair%%:*}"; TAG=$(pick_tag "$FF_REPO" "${pair##*:}")
+            clone_sparse "$FF_REPO" "$TAG" "$DIR" libavutil libavformat libavfilter libavcodec/decode.c libavcodec/encode.c libavcodec/avcodec.h libavcodec/av1dec.c
           done
           git clone --depth 1 --filter=blob:none --sparse "$FF_REPO" "/tmp/repos/ffmpeg-latest"
-          git -C "/tmp/repos/ffmpeg-latest" sparse-checkout set --no-cone fftools/ffmpeg_sched.c libavutil/hwcontext.c libavcodec/decode.c libavfilter/avfiltergraph.c
+          git -C "/tmp/repos/ffmpeg-latest" sparse-checkout set --no-cone fftools libavutil libavformat libavfilter libavcodec/decode.c libavcodec/encode.c libavcodec/avcodec.h
 
           # 5. Jitsi Colibri2 WebRTC SFU & yt-dlp
           git clone --depth 1 --filter=blob:none --sparse "$JV_REPO" "/tmp/repos/colibri-jvb-latest"
-          git -C "/tmp/repos/colibri-jvb-latest" sparse-checkout set --no-cone jvb/src/main/kotlin/org/jitsi/videobridge
-          T_YT21=$(pick_tag "$YT_REPO" "2021.12*")
-          clone_sparse "$YT_REPO" "$T_YT21" "ytdlp-2021" yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/downloader
+          git -C "/tmp/repos/colibri-jvb-latest" sparse-checkout set --no-cone jvb/src/main
+          T_YT21=$(pick_tag "$YT_REPO" '^2021\.12\.')
+          clone_sparse "$YT_REPO" "$T_YT21" "ytdlp-2021" yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/downloader yt_dlp/postprocessor
           git clone --depth 1 --filter=blob:none --sparse "$YT_REPO" "/tmp/repos/ytdlp-latest"
-          git -C "/tmp/repos/ytdlp-latest" sparse-checkout set --no-cone yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/jsinterp.py yt_dlp/downloader
+          git -C "/tmp/repos/ytdlp-latest" sparse-checkout set --no-cone yt_dlp/YoutubeDL.py yt_dlp/extractor/common.py yt_dlp/jsinterp.py yt_dlp/downloader yt_dlp/postprocessor
 
       - name: Generate Multi-Version Clickable HTML
         run: |
