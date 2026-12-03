@@ -453,13 +453,22 @@ def main():
             encoding="utf-8"
         )
 
-    rows = []
+        rows = []
     for v in VERSION_META:
         tag = v["tag"]
         count = len(version_files[tag])
         if not count:
             continue
         start_html = "<br>".join(
+            f'<a href="{tag}/{sf}.html" style="color:#79c0ff;font-size:12px;">{pathlib.PurePosixPath(sf).name}</a>'
+            for sf in v["start_files"] if sf in version_files[tag]
+        )
+        rows.append(
+            f'<tr style="border-bottom:1px solid #30363d;">'
+            f'<td style="padding:12px;"><a href="{tag}/index.html" style="color:#58a6ff;font-weight:bold;">{tag}</a></td>'
+            f'<td style="padding:12px;color:#3fb950;">{v["era"]}</td>'
+            f'<td style="padding:12px;">{v["repo_label"]}</td>'
+            f'<td style="padding:12px;">{count} files</td>'
             f'<td style="padding:12px;">{start_html}</td>'
             f'<td style="padding:12px;color:#8b949e;font-family:sans-serif;">{v["notes"]}</td>'
             f'</tr>'
@@ -472,6 +481,7 @@ def main():
         f'</tr>'
         for htag, hp, desc in MACHINE_HOTSPOTS if hp in version_files.get(htag, {})
     )
+
 
     front_html = f"""<!DOCTYPE html>
 <html lang="en">
