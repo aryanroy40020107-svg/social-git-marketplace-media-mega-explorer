@@ -60,7 +60,8 @@ IGNORE_WORDS = {
     "static", "extern", "volatile", "inline", "void", "char", "short", "int", "long",
     "float", "double", "bool", "signed", "unsigned", "NULL", "null", "nil", "true", "false",
     "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int32_t", "int64_t", "size_t",
-    "def", "import", "from", "as", "pass", "None", "True", "False", "self", "this", "super"
+    "def", "import", "from", "as", "pass", "None", "True", "False", "self", "this", "super",
+    "new", "throw", "try", "catch", "finally", "await", "async", "public", "private", "protected"
 }
 
 CORE_PRIMITIVES = {
@@ -69,12 +70,20 @@ CORE_PRIMITIVES = {
     "JSInterpreter", "HomeMixerServer", "BluetoothMeshService"
 }
 
-MACRO_DEF_RE = re.compile(r"^\s*#\s*define\s+([a-zA-Z_]\w*)(.*)")
-C_FUNC_RE = re.compile(r"^[a-zA-Z_][\w\s\*]*?\b([a-zA-Z_]\w*)\s*\([^;]*?\)\s*\{?\s*$")
-PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([a-zA-Z_]\w*)")
-JVM_SWIFT_TS_RE = re.compile(r"^\s*(?:public|private|internal|open|export|override|suspend|async|\s)*(?:class|object|trait|interface|struct|fun|func|function)\s+([a-zA-Z_]\w*)")
-INCLUDE_RE = re.compile(r'^(\s*#\s*include\s*)(&quot;|&lt;)([^&]+)(&quot;|&gt;)')
 ARCH_IFDEF_RE = re.compile(r"^\s*#\s*(?:if|ifdef|elif)\b.*(?:__AVX2__|__AVX512F__|__ARM_NEON|CONFIG_CUDA|CONFIG_VAAPI|USE_SHA256)")
+
+BROAD_DEF_RE = re.compile(
+    r"^\s*(?:"
+    r"#\s*define\s+([a-zA-Z_]\w{2,})"
+    r"|(?:public|private|protected|internal|open|export|default|abstract|final|override|static|suspend|async|virtual|inline|extern|readonly|\s)*"
+    r"(?:def|class|struct|enum|union|trait|interface|object|protocol|extension|fun|func|function|type|module)\s+([a-zA-Z_]\w{2,})"
+    r"|(?:public|private|protected|internal|open|export|override|static|suspend|async|\s)*([a-zA-Z_]\w{2,})\s*\([^;{}]*\)\s*(?::\s*[\w<>\[\],\s|?]+)?\s*\{?\s*$"
+    r")"
+)
+
+ANY_IMPORT_RE = re.compile(
+    r"""^\s*(?:#\s*include\s*[<"]([^>"]+)[>"]|(?:from|import|require)\s+['"]?([a-zA-Z0-9_./@-]+))"""
+)
 def scan_dir(base_dir: pathlib.Path):
     files = {}
     if not base_dir.exists():
@@ -89,31 +98,20 @@ def scan_dir(base_dir: pathlib.Path):
     return files
 
 
-UNIVERSAL_DEF_RE = re.compile(
-    r"^\s*(?:"
-    r"#\s*define\s+([a-zA-Z_]\w{2,})"
-    r"|(?:public|private|protected|internal|open|export|default|abstract|final|override|static|suspend|async|virtual|inline|extern|\s)*"
-    r"(?:def|class|struct|enum|union|trait|interface|object|protocol|extension|fun|func|function|type)\s+([a-zA-Z_]\w{2,})"
-    r"|(?:[a-zA-Z_][\w:<>\s\*&]*?\s+\*?\s*)([a-zA-Z_]\w{2,})\s*\([^;{}]*\)\s*(?:const\s*)?(?:override\s*)?\{?\s*$"
-    r")"
-)
-
-ANY_IMPORT_RE = re.compile(
-    r"""^\s*(?:#\s*include\s*[<"]([^>"]+)[>"]|(?:from|import)\s+([a-zA-Z0-9_./@-]+))"""
-)
-
-
 def index_version(files: dict):
     defs = defaultdict(list)
     tooltips = {}
     for path, text in files.items():
         for idx, line in enumerate(text.splitlines(), 1):
-            m = UNIVERSAL_DEF_RE.match(line)
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith(("//", "/*", "*", "if", "for", "while", "switch", "catch", "return")):
+                continue
+            m = BROAD_DEF_RE.match(line)
             if m:
                 sym = next((g for g in m.groups() if g), None)
                 if sym and sym not in IGNORE_WORDS and len(sym) >= 3:
                     defs[sym].append([path, idx])
-                    tooltips.setdefault(sym, line.strip()[:120])
+                    tooltips.setdefault(sym, stripped[:120])
 
     known = set(defs.keys())
     def_locs = {tuple(loc) for locs in defs.values() for loc in locs}
@@ -129,18 +127,6 @@ def index_version(files: dict):
 
     xref = {sym: {"defs": defs[sym][:50], "refs": refs[sym]} for sym in known}
     return xref, tooltips
-
-
-
-def resolve_include(inc_path: str, cur_path: str, all_paths: set):
-    if inc_path in all_paths:
-        return inc_path
-    cur_dir = pathlib.PurePosixPath(cur_path).parent
-    for cand in (str(cur_dir / inc_path), f"libavcodec/{inc_path}", f"libavformat/{inc_path}", f"libavutil/{inc_path}"):
-        norm = os.path.normpath(cand).replace("\\", "/")
-        if norm in all_paths:
-            return norm
-    return None
 
 
 def compute_added_lines(prev_text: str | None, cur_text: str) -> set:
@@ -397,7 +383,7 @@ def main():
             code_rows = []
 
             for idx, raw_line in enumerate(text.splitlines(), 1):
-                m_def = UNIVERSAL_DEF_RE.match(raw_line)
+                m_def = BROAD_DEF_RE.match(raw_line)
                 if m_def and len(pills) < 14:
                     sym_p = next((g for g in m_def.groups() if g), None)
                     if sym_p and sym_p not in IGNORE_WORDS:
@@ -409,11 +395,10 @@ def main():
                 if imp_m:
                     raw_mod = imp_m.group(1) or imp_m.group(2)
                     mod_as_path = raw_mod.replace(".", "/")
-                    target = None
-                    for cand in all_paths:
-                        if cand.endswith(f"/{raw_mod}") or cand == raw_mod or cand.endswith(f"/{mod_as_path}.py") or cand.endswith(f"/{mod_as_path}.ts") or cand.endswith(f"/{mod_as_path}.scala") or cand.endswith(f"/{mod_as_path}.kt"):
-                            target = cand
-                            break
+                    target = next(
+                        (cand for cand in all_paths if cand == raw_mod or cand.endswith(f"/{raw_mod}") or any(cand.endswith(f"/{mod_as_path}{ext}") for ext in VALID_EXTS)),
+                        None
+                    )
                     if target:
                         rel_href = os.path.relpath(f"{tag}/{target}.html", f"{tag}/{pathlib.PurePosixPath(path).parent}").replace("\\", "/")
                         esc_mod = html.escape(raw_mod)
@@ -430,17 +415,6 @@ def main():
                             return f'<span class="sym" title="{tip}" onclick="showXref(\'{w}\')">{w}</span>'
                         return w
                     rendered_line = re.sub(r"\b([a-zA-Z_]\w{2,})\b", repl, esc)
-
-                else:
-                    def repl(m):
-                        w = m.group(1)
-                        if w in CORE_PRIMITIVES:
-                            return f'<span class="ipc" onclick="showXref(\'{w}\')">{w}</span>'
-                        if w in known:
-                            tip = html.escape(tooltips.get(w, ""), quote=True)
-                            return f'<span class="sym" title="{tip}" onclick="showXref(\'{w}\')">{w}</span>'
-                        return w
-                    rendered_line = re.sub(r"\b([a-zA-Z_]\w*)\b", repl, esc)
 
                 if ARCH_IFDEF_RE.match(raw_line):
                     cls = "line arch-hw"
@@ -486,15 +460,6 @@ def main():
         if not count:
             continue
         start_html = "<br>".join(
-            f'<a href="{tag}/{sf}.html" style="color:#79c0ff;font-size:12px;">{pathlib.PurePosixPath(sf).name}</a>'
-            for sf in v["start_files"] if sf in version_files[tag]
-        )
-        rows.append(
-            f'<tr style="border-bottom:1px solid #30363d;">'
-            f'<td style="padding:12px;"><a href="{tag}/index.html" style="color:#58a6ff;font-weight:bold;">{tag}</a></td>'
-            f'<td style="padding:12px;color:#3fb950;">{v["era"]}</td>'
-            f'<td style="padding:12px;">{v["repo_label"]}</td>'
-            f'<td style="padding:12px;">{count} files</td>'
             f'<td style="padding:12px;">{start_html}</td>'
             f'<td style="padding:12px;color:#8b949e;font-family:sans-serif;">{v["notes"]}</td>'
             f'</tr>'
